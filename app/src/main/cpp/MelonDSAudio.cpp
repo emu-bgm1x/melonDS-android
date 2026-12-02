@@ -16,6 +16,7 @@ std::shared_ptr<oboe::AudioStream> micInputStream;
 std::shared_ptr<MicInputOboeCallback> micInputCallback;
 
 MelonDSAndroid::AudioSettings currentAudioSettings;
+bool audioOutputPaused = false;
 std::mutex micBufferMutex;
 int actualMicSource = 0;
 bool isMicInputEnabled = true;
@@ -63,13 +64,15 @@ namespace MelonDSAndroid
         streamBuilder.setErrorCallback(stabilizedOutputCallback);
 
         oboe::Result result = streamBuilder.openStream(audioStream);
-        audioStream->setPerformanceHintEnabled(true);
-        audioStream->setBufferSizeInFrames(std::min(audioStream->getBufferCapacityInFrames(), 2048));
-        if (result != oboe::Result::OK) {
+        if (result != oboe::Result::OK || !audioStream) {
             Log(Error, "Failed to init audio stream");
+            audioStream = nullptr;
             outputCallback = nullptr;
             stabilizedOutputCallback = nullptr;
+            return;
         }
+        audioStream->setPerformanceHintEnabled(true);
+        audioStream->setBufferSizeInFrames(std::min(audioStream->getBufferCapacityInFrames(), 2048));
     }
 
     void cleanupAudioOutputStream()
@@ -241,6 +244,7 @@ namespace MelonDSAndroid
     void setupAudio(AudioSettings audioSettings)
     {
         isMicOn = false;
+        audioOutputPaused = false;
         actualMicSource = audioSettings.micSource;
         currentAudioSettings = audioSettings;
 
@@ -288,20 +292,30 @@ namespace MelonDSAndroid
 
     void cleanupAudio()
     {
+        audioOutputPaused = false;
         cleanupAudioOutputStream();
         cleanupMicInputStream();
     }
 
     void startAudio()
     {
-        if (audioStream)
+        const bool wasPaused = audioOutputPaused;
+        audioOutputPaused = false;
+        if (wasPaused && currentAudioSettings.soundEnabled) {
+            // While paused (e.g. in the background), the system may silently close or stall the output
+            // stream, and only ErrorDisconnected is recovered by the error callback. Recreate the stream on
+            // every resume so that audio always comes back, whatever happened to the old stream
+            resetAudioOutputStream();
+        } else if (audioStream) {
             audioStream->requestStart();
+        }
 
         startMicStreamIfAllowed();
     }
 
     void pauseAudio()
     {
+        audioOutputPaused = true;
         if (audioStream)
             audioStream->requestPause();
 

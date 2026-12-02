@@ -62,7 +62,23 @@ add_library(
         ${ANDROID-CPP}/renderer/FrameQueue.cpp
         ${ANDROID-CPP}/renderer/ScreenshotRenderer.cpp
         ${ANDROID-CPP}/retroachievements/RetroAchievementsManager.cpp
+        # ff-bgm1x
+        ${ANDROID-CPP}/bgm1x/BgmReplacer.cpp
+        ${ANDROID-CPP}/bgm1x/NitroSynth.cpp
+        ${ANDROID-CPP}/bgm1x/NitroStrm.cpp
 )
+
+# ff-bgm1x: 공용 소리 재생(SoundPreview)의 안드로이드 갈래
+target_compile_definitions(melonDS-android-frontend PRIVATE FFBGM_ANDROID)
+# ff-audio1x: 소리 분류(목록·파일·미리 듣기·분류 화면 명령)는 1x Lab 앱에만 (-PffbgmLab=true)
+option(FFBGM_SOUND_LAB "ff-audio1x: sound classification (1x Lab app)" OFF)
+if (FFBGM_SOUND_LAB)
+    target_sources(melonDS-android-frontend PRIVATE
+            ${ANDROID-CPP}/bgm1x/SoundCatalog.cpp
+            ${ANDROID-CPP}/bgm1x/SoundPreview.cpp
+            ${ANDROID-CPP}/bgm1x/NdsCatalogCommand.cpp)
+    target_compile_definitions(melonDS-android-frontend PRIVATE FFBGM_SOUND_LAB)
+endif()
 
 target_include_directories(melonDS-android-frontend PUBLIC
         ${ANDROID-CPP}/

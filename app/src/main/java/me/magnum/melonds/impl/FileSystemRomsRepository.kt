@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -178,12 +179,14 @@ class FileSystemRomsRepository(
     override fun rescanRoms() {
         coroutineScope.launch(fileAccessDispatcher) {
             scanningStatus.value = RomScanningStatus.SCANNING
-
-            scanForNewRoms().collect {
-                addRom(it)
+            try {
+                scanForNewRoms().collect {
+                    addRom(it)
+                }
+            } finally {
+                // Always clear the scanning indicator, even if the scan stops early
+                scanningStatus.value = RomScanningStatus.NOT_SCANNING
             }
-
-            scanningStatus.value = RomScanningStatus.NOT_SCANNING
         }
     }
 
@@ -238,18 +241,20 @@ class FileSystemRomsRepository(
 
     private suspend fun loadCachedRoms() {
         scanningStatus.value = RomScanningStatus.SCANNING
+        try {
+            val cachedRoms = getCachedRoms().filter {
+                DocumentFile.fromSingleUri(context, it.uri)?.exists() == true
+            }
 
-        val cachedRoms = getCachedRoms().filter {
-            DocumentFile.fromSingleUri(context, it.uri)?.exists() == true
+            roms.addAll(cachedRoms)
+            onRomsChanged()
+            scanForNewRoms().collect {
+                addRom(it)
+            }
+        } finally {
+            // Always clear the scanning indicator, even if the scan stops early
+            scanningStatus.value = RomScanningStatus.NOT_SCANNING
         }
-
-        roms.addAll(cachedRoms)
-        onRomsChanged()
-        scanForNewRoms().collect {
-            addRom(it)
-        }
-
-        scanningStatus.value = RomScanningStatus.NOT_SCANNING
     }
 
     private fun scanForNewRoms(): Flow<Rom> = flow {
@@ -262,16 +267,31 @@ class FileSystemRomsRepository(
     }
 
     private suspend fun findCachedRomFiles(directory: DocumentFile, collector: FlowCollector<Rom>) {
-        val files = directory.listFiles()
+        val files = try {
+            directory.listFiles()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // e.g. a folder whose access permission was lost
+            Log.e(TAG, "Failed to list ${directory.uri}", e)
+            return
+        }
         for (file in files) {
             if (file.isDirectory) {
                 findCachedRomFiles(file, collector)
                 continue
             }
 
-            romFileProcessorFactory.getFileRomProcessorForDocument(file)?.let { fileRomProcessor ->
-                fileRomProcessor.getRomFromUri(file.uri, directory.uri)?.let { collector.emit(it) }
+            val rom = try {
+                romFileProcessorFactory.getFileRomProcessorForDocument(file)?.getRomFromUri(file.uri, directory.uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // One unreadable file must not stop the whole scan
+                Log.e(TAG, "Failed to read ROM ${file.uri}", e)
+                null
             }
+            rom?.let { collector.emit(it) }
         }
     }
 

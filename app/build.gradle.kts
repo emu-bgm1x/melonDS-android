@@ -38,15 +38,27 @@ android {
         ndk {
             abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
         }
+        // ff-bgm1x: -PffbgmLab=true 면 소리 분류가 들어간 별도 앱 (기존 앱과 따로 설치된다)
+        val ffbgmLab = (project.findProperty("ffbgmLab") as String?) == "true"
+        if (ffbgmLab) applicationIdSuffix = ".lab"
+        buildConfigField("boolean", "FF_LAB", ffbgmLab.toString())
+        manifestPlaceholders["ffAppLabel"] = if (ffbgmLab) "melonDS 1x Lab" else "@string/app_name"
+        // ff-audio1x: 빌드 PC 의 사용자 폴더 경로가 .so 에 남지 않게 ~ 로 바꿔 적는다
+        val ffHome = System.getProperty("user.home")
+        val ffMap = listOf(ffHome, ffHome.replace('\\', '/')).distinct().joinToString(" ") { "-ffile-prefix-map=$it=~" }
         externalNativeBuild {
             cmake {
-                cppFlags("-std=c++17 -Wno-write-strings")
+                cFlags(ffMap)
+                cppFlags("-std=c++17 -Wno-write-strings $ffMap")
+                // ff-audio1x: 소리 분류 네이티브 코드는 1x Lab 앱에만 넣는다
+                arguments("-DFFBGM_SOUND_LAB=" + (if (ffbgmLab) "ON" else "OFF"))
             }
         }
     }
     buildFeatures {
         viewBinding = true
         compose = true
+        buildConfig = true
     }
     buildTypes {
         getByName("release") {
@@ -147,6 +159,7 @@ dependencies {
     implementation(libs.compose.markdown)
     implementation(libs.compose.material)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material3.core)  // ff-bgm1x
     implementation(libs.compose.material.icons)
     implementation(libs.compose.navigation)
     implementation(libs.compose.ui)
